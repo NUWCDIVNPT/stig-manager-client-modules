@@ -321,6 +321,62 @@ describe(`Integration`, function () {
             expect(parsedData.assets).to.deep.equal(expectedOutput)
             expect(parsedData.errors).to.deep.equal({})
         })
+
+        it("should parse a CSV with a Marking column the same as the same CSV without one", async () => {
+            const unmarkedCsv = fs.readFileSync('./test-files/parsers/csv/asset_sample.csv', 'utf-8')
+            const markedCsv = fs.readFileSync('./test-files/parsers/csv/marked_asset_sample.csv', 'utf-8')
+
+            const unmarked = await parser.parse(stringToStream(unmarkedCsv))
+            const marked = await parser.parse(stringToStream(markedCsv))
+
+            expect(marked.errors).to.deep.equal({})
+            expect(marked.assets).to.be.an('array').of.length(3)
+            expect(marked.assets).to.deep.equal(unmarked.assets)
+            // the marking is ignored, so it never reaches the asset sent to the API
+            for (const asset of marked.assets) {
+                expect(asset).to.not.have.any.keys('Marking', 'marking')
+            }
+        })
+
+        it("should accept the Marking column in any position", async () => {
+            const csvString = [
+                `Name,Description,IP,FQDN,MAC,Non-Computing,STIGs,Labels,Metadata,Marking`,
+                `Asset 1,,,,,,,,,(CUI)`
+            ].join('\n')
+
+            const parsedData = await parser.parse(stringToStream(csvString))
+            expect(parsedData.errors).to.deep.equal({})
+            expect(parsedData.assets).to.deep.equal([
+                {
+                    CSVRow: 2,
+                    name: "Asset 1",
+                    description: null,
+                    labelNames: [],
+                    noncomputing: false,
+                    fqdn: null,
+                    ip: null,
+                    mac: null,
+                    stigs: [],
+                    metadata: {}
+                }
+            ])
+        })
+
+        it("should skip rows that only have a marking", async () => {
+            const csvString = [
+                `Marking,Name,Description,IP,FQDN,MAC,Non-Computing,STIGs,Labels,Metadata`,
+                `(U),Asset 1,,,,,,,,`,
+                `(U),,,,,,,,,`,
+                `(U),Asset 2,,,,,,,,`
+            ].join('\n')
+
+            const parsedData = await parser.parse(stringToStream(csvString))
+            expect(parsedData.errors).to.deep.equal({})
+            expect(parsedData.assets.map(a => [a.CSVRow, a.name])).to.deep.equal([
+                [2, "Asset 1"],
+                [4, "Asset 2"]
+            ])
+        })
     })
 
     describe(`Failure`, function () {
@@ -390,12 +446,56 @@ describe(`Integration`, function () {
             const csvString = `Name,Description,IP,FQDN,MAC,Non-Computing,STIGs,Labels,Metadata,blah
             Asset 1,,,,,,,,
         `
-            
+
             const result = await parser.parse(stringToStream(csvString))
             expect(result.assets).to.deep.equal([])
             expect(result.errors[2][0]).to.match(/Invalid headers/)
             expect(parser.fatalError).to.equal(true)
 
+        })
+
+        it('should list the required and optional headers in the invalid headers error', async () => {
+            const csvString = `Wrong,Cols,Only\nBad,data,row`
+            const result = await parser.parse(stringToStream(csvString))
+            expect(result.errors[2][0]).to.equal(
+                `File Error: Invalid headers found in CSV file. Required headers: "Name", "Description", "IP", "FQDN", "MAC", "Non-Computing", "STIGs", "Labels", "Metadata". Optional headers: "Marking"`
+            )
+        })
+
+        it('should return fatal error for an unknown header alongside Marking', async () => {
+            const csvString = [
+                `Marking,Name,Description,IP,FQDN,MAC,Non-Computing,STIGs,Labels,Metadata,blah`,
+                `(U),Asset 1,,,,,,,,,`
+            ].join('\n')
+
+            const result = await parser.parse(stringToStream(csvString))
+            expect(result.assets).to.deep.equal([])
+            expect(result.errors[2][0]).to.match(/Invalid headers/)
+            expect(parser.fatalError).to.equal(true)
+        })
+
+        it('should return fatal error for a missing header even with Marking', async () => {
+            const csvString = [
+                `Marking,Name,Description,IP,FQDN,MAC,Non-Computing,STIGs,Labels`,
+                `(U),Asset 1,,,,,,,`
+            ].join('\n')
+
+            const result = await parser.parse(stringToStream(csvString))
+            expect(result.assets).to.deep.equal([])
+            expect(result.errors[2][0]).to.match(/Invalid headers/)
+            expect(parser.fatalError).to.equal(true)
+        })
+
+        it('should return no valid rows error when every row only has a marking', async () => {
+            const csvString = [
+                `Marking,Name,Description,IP,FQDN,MAC,Non-Computing,STIGs,Labels,Metadata`,
+                `(U),,,,,,,,,`,
+                `(U),,,,,,,,,`
+            ].join('\n')
+
+            const result = await parser.parse(stringToStream(csvString))
+            expect(result.assets).to.deep.equal([])
+            expect(result.errors[4][0]).to.match(/No valid rows/)
         })
 
         it("should not process duplicate asset name and return error for 2nd occurance of an asset", async () => {
@@ -801,6 +901,30 @@ describe(`Unit`, function () {
             "FQDN", "Metadata", "STIGs", "Non-Computing"
         ]
         expect(parser.checkHeaders()).to.equal(false)
+        })
+
+        it('should return false when the optional Marking header is present', () => {
+        parser.headers = [
+            "Marking", "Name", "Description", "IP", "FQDN", "MAC",
+            "Non-Computing", "STIGs", "Labels", "Metadata"
+        ]
+        expect(parser.checkHeaders()).to.equal(false)
+        })
+
+        it('should return true when Marking is present with an extra header', () => {
+        parser.headers = [
+            "Marking", "Name", "Description", "IP", "FQDN", "MAC",
+            "Non-Computing", "STIGs", "Labels", "Metadata", "blah"
+        ]
+        expect(parser.checkHeaders()).to.equal(true)
+        })
+
+        it('should return true when Marking is present but a required header is missing', () => {
+        parser.headers = [
+            "Marking", "Name", "Description", "IP", "FQDN", "MAC",
+            "STIGs", "Labels", "Metadata" // missing "Non-Computing"
+        ]
+        expect(parser.checkHeaders()).to.equal(true)
         })
 
     })

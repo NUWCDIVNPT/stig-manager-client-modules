@@ -1,10 +1,21 @@
 import Papa from './papaparse-esm.js'
 
+// every asset CSV must have exactly these headers, in any order
+const REQUIRED_HEADERS = [
+    "Name", "Description", "IP", "FQDN", "MAC",
+    "Non-Computing", "STIGs", "Labels", "Metadata"
+]
+
+// headers a CSV may also have, which the parser accepts and ignores.
+// "Marking" is the classification marking column, e.g. "(U)", that STIG Manager writes first on exported CSVs
+const OPTIONAL_HEADERS = ["Marking"]
+
 /**
  * AssetParser class
  * This class is responsible for parsing a CSV file containing asset information.
  * It validates the data, checks for errors, and stores the parsed assets in an array.
  * It also checks for duplicate asset names and validates the metadata field.
+ * An optional "Marking" column (the classification marking on exported CSVs) is accepted and ignored.
  */
 class AssetParser {
     /**
@@ -252,20 +263,16 @@ class AssetParser {
     }
 
     /**
-     * 
+     *
      * @returns {boolean} - Returns true if there are missing or extra headers, false otherwise.
      * @description
      * Checks the headers of the CSV file against the required headers.
+     * Optional headers (such as "Marking") may also be present and are not counted as extra.
      */
     checkHeaders() {
-        const requiredHeaders = [
-            "Name", "Description", "IP", "FQDN", "MAC",
-            "Non-Computing", "STIGs", "Labels", "Metadata"
-        ]
-    
-        const missing = requiredHeaders.filter(h => !this.headers.includes(h))
-        const extra = this.headers.filter(h => !requiredHeaders.includes(h))
-    
+        const missing = REQUIRED_HEADERS.filter(h => !this.headers.includes(h))
+        const extra = this.headers.filter(h => !REQUIRED_HEADERS.includes(h) && !OPTIONAL_HEADERS.includes(h))
+
         const error = missing.length > 0 || extra.length > 0
         return error
     }
@@ -311,7 +318,7 @@ class AssetParser {
                         this.headers = results.meta.fields
                         if (this.checkHeaders()) {
                             this.fatalError = true
-                            this.addError(this.rowIndex, `File Error: Invalid headers found in CSV file. Required headers: "Name", "Description", "IP", "FQDN", "MAC", "Non-Computing", "STIGs", "Labels", "Metadata"`)
+                            this.addError(this.rowIndex, `File Error: Invalid headers found in CSV file. Required headers: ${REQUIRED_HEADERS.map(h => `"${h}"`).join(', ')}. Optional headers: ${OPTIONAL_HEADERS.map(h => `"${h}"`).join(', ')}`)
                             return 
                         }
                     }
@@ -321,7 +328,9 @@ class AssetParser {
                  
                     // check for 'empty rows'
                     // effectively empty rows are those that have all values as null, undefined, or empty strings
-                    const isEffectivelyEmpty = Object.values(row).every(val =>
+                    // optional columns are not asset data, so a row with only a marking is still empty
+                    const isEffectivelyEmpty = Object.entries(row).every(([header, val]) =>
+                        OPTIONAL_HEADERS.includes(header) ||
                         val === null || val === undefined || (typeof val === 'string' && val.trim() === '')
                     )
 
