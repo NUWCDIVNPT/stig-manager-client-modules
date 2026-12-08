@@ -1,6 +1,6 @@
 import Papa from './papaparse-esm.js'
 
-// every asset CSV must have exactly these headers, in any order
+// every asset CSV must have these headers, in any order
 const REQUIRED_HEADERS = [
     "Name", "Description", "IP", "FQDN", "MAC",
     "Non-Computing", "STIGs", "Labels", "Metadata"
